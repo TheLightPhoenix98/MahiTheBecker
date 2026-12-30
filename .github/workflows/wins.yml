@@ -77,6 +77,19 @@ jobs:
             [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
             [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr h, uint c, byte a, uint f);
             [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+            public delegate bool Cb(IntPtr h, IntPtr p);
+            [DllImport("user32.dll")] public static extern bool EnumWindows(Cb c, IntPtr p);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr h, System.Text.StringBuilder s, int n);
+            public static IntPtr Find(string t) {
+              IntPtr found = IntPtr.Zero;
+              EnumWindows((h, p) => {
+                var s = new System.Text.StringBuilder(512);
+                GetWindowTextW(h, s, 512);
+                if (s.ToString().StartsWith(t)) { found = h; return false; }
+                return true;
+              }, IntPtr.Zero);
+              return found;
+            }
           }
           "@
           New-Item HKCU:\Console -Force -ErrorAction SilentlyContinue | Out-Null
@@ -85,13 +98,12 @@ jobs:
 
           function Open-Term($title, $url, $x) {
             Start-Process conhost.exe "cmd /k title $title & curl.exe -sN $url" -WorkingDirectory C:\Users\RbnsnSaJiD
-            $p = $null
-            for ($i = 0; $i -lt 30 -and -not $p; $i++) {
+            $h = [IntPtr]::Zero
+            for ($i = 0; $i -lt 30 -and $h -eq [IntPtr]::Zero; $i++) {
               Start-Sleep -Milliseconds 500
-              $p = Get-Process | Where-Object { $_.MainWindowTitle -like "$title*" } | Select-Object -First 1
+              $h = [T]::Find($title)
             }
-            if (-not $p) { Write-Warning "window not found: $title"; return }
-            $h = $p.MainWindowHandle
+            if ($h -eq [IntPtr]::Zero) { Write-Warning "window not found: $title"; return }
             [T]::MoveWindow($h, $x, 150, 880, 700, $true) | Out-Null
             [T]::SetWindowLong($h, -20, ([T]::GetWindowLong($h, -20) -bor 0x80000)) | Out-Null
             [T]::SetLayeredWindowAttributes($h, 0, 210, 2) | Out-Null
@@ -105,6 +117,13 @@ jobs:
           Stop-Process -Name StartMenuExperienceHost -Force -ErrorAction SilentlyContinue
           Start-Sleep 8
 
+          # log who started WSL, then close it
+          Get-CimInstance Win32_Process -Filter "Name='wsl.exe'" | ForEach-Object {
+            $par = Get-CimInstance Win32_Process -Filter "ProcessId=$($_.ParentProcessId)"
+            "wsl: $($_.CommandLine) | parent: $($par.Name) $($par.CommandLine)"
+          }
+          Stop-Process -Name wsl -Force -ErrorAction SilentlyContinue
+          
           # debug: cholti process
           (Get-Process).ProcessName | Sort-Object -Unique
 

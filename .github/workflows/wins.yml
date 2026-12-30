@@ -80,6 +80,7 @@ jobs:
             public delegate bool Cb(IntPtr h, IntPtr p);
             [DllImport("user32.dll")] public static extern bool EnumWindows(Cb c, IntPtr p);
             [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowTextW(IntPtr h, System.Text.StringBuilder s, int n);
+            [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
             public static IntPtr Find(string t) {
               IntPtr found = IntPtr.Zero;
               EnumWindows((h, p) => {
@@ -96,7 +97,7 @@ jobs:
           Set-ItemProperty HKCU:\Console VirtualTerminalLevel 1 -Type DWord
           Set-ItemProperty HKCU:\Console FontSize 0x000E0000 -Type DWord
 
-          function Open-Term($title, $url, $x) {
+          function Open-Term($title, $url, $x, $y, $wide, $tall) {
             Start-Process conhost.exe "cmd /k title $title & curl.exe -sN $url" -WorkingDirectory C:\Users\RbnsnSaJiD
             $h = [IntPtr]::Zero
             for ($i = 0; $i -lt 30 -and $h -eq [IntPtr]::Zero; $i++) {
@@ -104,12 +105,12 @@ jobs:
               $h = [T]::Find($title)
             }
             if ($h -eq [IntPtr]::Zero) { Write-Warning "window not found: $title"; return }
-            [T]::MoveWindow($h, $x, 150, 880, 700, $true) | Out-Null
+            [T]::MoveWindow($h, $x, $y, $wide, $tall, $true) | Out-Null
             [T]::SetWindowLong($h, -20, ([T]::GetWindowLong($h, -20) -bor 0x80000)) | Out-Null
-            [T]::SetLayeredWindowAttributes($h, 0, 210, 2) | Out-Null
+            [T]::SetLayeredWindowAttributes($h, 0, 56, 2) | Out-Null
           }
-          Open-Term "parrot" "parrot.live" 40
-          Open-Term "rick" "ascii.live/rick" 1000
+          Open-Term "parrot" "parrot.live" 73 167 853 617
+          Open-Term "rick" "ascii.live/rick" 967 119 907 683
 
           # close Start menu
           [T]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero)
@@ -132,6 +133,11 @@ jobs:
           try {
             Start-Sleep 5
 
+            # close the WSL window by title (WM_CLOSE), right before the capture
+            $wsl = [T]::Find("wsl.exe")
+            if ($wsl -ne [IntPtr]::Zero) { [T]::PostMessage($wsl, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
+            Start-Sleep 2
+            
             # screenshot
             Add-Type -AssemblyName System.Windows.Forms, System.Drawing
             $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds

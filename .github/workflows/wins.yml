@@ -67,7 +67,7 @@ jobs:
           (New-Object -ComObject Shell.Application).MinimizeAll()
           Start-Sleep 5
 
-          # two transparent terminals with blur
+          # window helpers
           Add-Type @"
           using System;
           using System.Runtime.InteropServices;
@@ -87,6 +87,7 @@ jobs:
             }
             [DllImport("user32.dll")] public static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
             [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool r);
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int nCmdShow);
             [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
             [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
             [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr h, uint c, byte a, uint f);
@@ -107,55 +108,52 @@ jobs:
             }
           }
           "@
-          New-Item HKCU:\Console -Force -ErrorAction SilentlyContinue | Out-Null
-          Set-ItemProperty HKCU:\Console VirtualTerminalLevel 1 -Type DWord
-          Set-ItemProperty HKCU:\Console FontSize 0x000E0000 -Type DWord
 
-          function Set-WindowBlur([IntPtr]$h, [int]$mode = 3, [uint32]$tint = 0x55000000) {
-            $accent = New-Object T+AccentPolicy
-            $accent.AccentState = $mode # 3 = BlurBehind, 4 = Acrylic
-            $accent.GradientColor = [int]$tint
-            $size = [System.Runtime.InteropServices.Marshal]::SizeOf($accent)
-            $ptr = [System.Runtime.InteropServices.Marshal]::AllocHGlobal($size)
-            try {
-              [System.Runtime.InteropServices.Marshal]::StructureToPtr($accent, $ptr, $false)
-              $data = New-Object T+WindowCompositionAttributeData
-              $data.Attribute = 19 # WCA_ACCENT_POLICY
-              $data.Data = $ptr
-              $data.SizeOfData = $size
-              [T]::SetWindowCompositionAttribute($h, [ref]$data) | Out-Null
-            } finally {
-              [System.Runtime.InteropServices.Marshal]::FreeHGlobal($ptr)
-            }
+          # find or install Chrome
+          $chromePaths = @(
+            "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+            "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
+            "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe"
+          )
+          $chrome = $chromePaths | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $chrome) {
+            winget install --id Google.Chrome -e --silent --accept-package-agreements --accept-source-agreements | Out-Null
+            $chrome = $chromePaths | Where-Object { Test-Path $_ } | Select-Object -First 1
           }
 
-          function Open-Term($title, $url, $x, $y, $wide, $tall) {
-            Start-Process conhost.exe "cmd /k title $title & curl.exe -sN $url" -WorkingDirectory C:\Users\RbnsnSaJiD
-            $h = [IntPtr]::Zero
-            for ($i = 0; $i -lt 30 -and $h -eq [IntPtr]::Zero; $i++) {
+          $url = "https://nishankmagoo.medium.com/an-interesting-story-about-bill-gates-b5dc6b922c93"
+          if ($chrome) {
+            $profileDir = "$env:TEMP\chrome-shot-profile"
+            New-Item -ItemType Directory -Path $profileDir -Force | Out-Null
+            Start-Process -FilePath $chrome -ArgumentList @(
+              "--user-data-dir=$profileDir",
+              "--no-first-run",
+              "--disable-session-crashed-bubble",
+              "--window-position=320,115",
+              "--window-size=1280,820",
+              $url
+            )
+
+            $ch = [IntPtr]::Zero
+            for ($i = 0; $i -lt 30 -and $ch -eq [IntPtr]::Zero; $i++) {
               Start-Sleep -Milliseconds 500
-              $h = [T]::Find($title)
+              $ch = [T]::Find("Chrome")
             }
-            if ($h -eq [IntPtr]::Zero) { Write-Warning "window not found: $title"; return }
-            [T]::MoveWindow($h, $x, $y, $wide, $tall, $true) | Out-Null
-            [T]::SetWindowLong($h, -20, ([T]::GetWindowLong($h, -20) -bor 0x80000)) | Out-Null
-            [T]::SetLayeredWindowAttributes($h, 0, 180, 2) | Out-Null
-            Set-WindowBlur $h 3 0x55000000
+            if ($ch -ne [IntPtr]::Zero) {
+              [T]::ShowWindow($ch, 9) | Out-Null # SW_RESTORE (fullscreen/minimized না রাখতে)
+              [T]::MoveWindow($ch, 320, 115, 1280, 820, $true) | Out-Null
+            }
+          } else {
+            Write-Warning "Chrome not found on runner."
           }
-          Open-Term "parrot" "parrot.live" 73 167 853 617
-          Open-Term "rick" "ascii.live/rick" 967 119 907 683
 
-          # close Start menu
+          # close Start menu & popups
           [T]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero)
           [T]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero)
-          Stop-Process -Name StartMenuExperienceHost -Force -ErrorAction SilentlyContinue
-          Start-Sleep 8
+          Stop-Process -Name StartMenuExperienceHost, wsl -Force -ErrorAction SilentlyContinue
 
-          # close the WSL prompt if it popped up
-          Stop-Process -Name wsl -Force -ErrorAction SilentlyContinue
-          
-          # debug: cholti process
-          (Get-Process).ProcessName | Sort-Object -Unique
+          # wait 5 seconds for the page to render
+          Start-Sleep 5
 
           # fake date only for the screenshot (GMT+6)
           Set-TimeZone -Id "Bangladesh Standard Time"
@@ -164,13 +162,14 @@ jobs:
           $sw = [Diagnostics.Stopwatch]::StartNew()
           Set-Date (Get-Date -Year 2026 -Month 11 -Day 3 -Hour 1 -Minute 23 -Second 0) | Out-Null
           try {
-            Start-Sleep 5
+            foreach ($title in @("wsl.exe", "System Properties")) {
+              $hPop = [T]::Find($title)
+              if ($hPop -ne [IntPtr]::Zero) {
+                [T]::PostMessage($hPop, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null
+              }
+            }
+            Start-Sleep 1
 
-            # close the WSL window by title (WM_CLOSE), right before the capture
-            $wsl = [T]::Find("wsl.exe")
-            if ($wsl -ne [IntPtr]::Zero) { [T]::PostMessage($wsl, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null }
-            Start-Sleep 2
-            
             # screenshot
             Add-Type -AssemblyName System.Windows.Forms, System.Drawing
             $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -186,9 +185,7 @@ jobs:
             $dst = New-Object System.Drawing.Rectangle 1700, 970, 220, 62
             $g.DrawImage($wp, $dst, [single]((1700 + $ox) / $s), [single]((970 + $oy) / $s), [single](220 / $s), [single](62 / $s), [System.Drawing.GraphicsUnit]::Pixel)
             $img.Save("$PWD\shot.png")
-
           } finally {
-            # restore the real time even if something above fails
             Set-Date $real.Add($sw.Elapsed) | Out-Null
           }
       - uses: actions/upload-artifact@v4

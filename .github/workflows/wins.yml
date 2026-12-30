@@ -67,11 +67,25 @@ jobs:
           (New-Object -ComObject Shell.Application).MinimizeAll()
           Start-Sleep 5
 
-          # two transparent terminals
+          # two transparent terminals with blur
           Add-Type @"
           using System;
           using System.Runtime.InteropServices;
           public class T {
+            [StructLayout(LayoutKind.Sequential)]
+            public struct AccentPolicy {
+              public int AccentState;
+              public int AccentFlags;
+              public int GradientColor;
+              public int AnimationId;
+            }
+            [StructLayout(LayoutKind.Sequential)]
+            public struct WindowCompositionAttributeData {
+              public int Attribute;
+              public IntPtr Data;
+              public int SizeOfData;
+            }
+            [DllImport("user32.dll")] public static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
             [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool r);
             [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
             [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
@@ -97,6 +111,24 @@ jobs:
           Set-ItemProperty HKCU:\Console VirtualTerminalLevel 1 -Type DWord
           Set-ItemProperty HKCU:\Console FontSize 0x000E0000 -Type DWord
 
+          function Set-WindowBlur([IntPtr]$h, [int]$mode = 3, [uint32]$tint = 0x55000000) {
+            $accent = New-Object T+AccentPolicy
+            $accent.AccentState = $mode # 3 = BlurBehind, 4 = Acrylic
+            $accent.GradientColor = [int]$tint
+            $size = [System.Runtime.InteropServices.Marshal]::SizeOf($accent)
+            $ptr = [System.Runtime.InteropServices.Marshal]::AllocHGlobal($size)
+            try {
+              [System.Runtime.InteropServices.Marshal]::StructureToPtr($accent, $ptr, $false)
+              $data = New-Object T+WindowCompositionAttributeData
+              $data.Attribute = 19 # WCA_ACCENT_POLICY
+              $data.Data = $ptr
+              $data.SizeOfData = $size
+              [T]::SetWindowCompositionAttribute($h, [ref]$data) | Out-Null
+            } finally {
+              [System.Runtime.InteropServices.Marshal]::FreeHGlobal($ptr)
+            }
+          }
+
           function Open-Term($title, $url, $x, $y, $wide, $tall) {
             Start-Process conhost.exe "cmd /k title $title & curl.exe -sN $url" -WorkingDirectory C:\Users\RbnsnSaJiD
             $h = [IntPtr]::Zero
@@ -107,7 +139,8 @@ jobs:
             if ($h -eq [IntPtr]::Zero) { Write-Warning "window not found: $title"; return }
             [T]::MoveWindow($h, $x, $y, $wide, $tall, $true) | Out-Null
             [T]::SetWindowLong($h, -20, ([T]::GetWindowLong($h, -20) -bor 0x80000)) | Out-Null
-            [T]::SetLayeredWindowAttributes($h, 0, 56, 2) | Out-Null
+            [T]::SetLayeredWindowAttributes($h, 0, 180, 2) | Out-Null
+            Set-WindowBlur $h 3 0x55000000
           }
           Open-Term "parrot" "parrot.live" 73 167 853 617
           Open-Term "rick" "ascii.live/rick" 967 119 907 683

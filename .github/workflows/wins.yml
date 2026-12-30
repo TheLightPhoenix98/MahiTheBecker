@@ -85,7 +85,7 @@ jobs:
               EnumWindows((h, p) => {
                 var s = new System.Text.StringBuilder(512);
                 GetWindowTextW(h, s, 512);
-                if (s.ToString().StartsWith(t)) { found = h; return false; }
+                if (s.ToString().Contains(t)) { found = h; return false; }
                 return true;
               }, IntPtr.Zero);
               return found;
@@ -117,11 +117,7 @@ jobs:
           Stop-Process -Name StartMenuExperienceHost -Force -ErrorAction SilentlyContinue
           Start-Sleep 8
 
-          # log who started WSL, then close it
-          Get-CimInstance Win32_Process -Filter "Name='wsl.exe'" | ForEach-Object {
-            $par = Get-CimInstance Win32_Process -Filter "ProcessId=$($_.ParentProcessId)"
-            "wsl: $($_.CommandLine) | parent: $($par.Name) $($par.CommandLine)"
-          }
+          # close the WSL prompt if it popped up
           Stop-Process -Name wsl -Force -ErrorAction SilentlyContinue
           
           # debug: cholti process

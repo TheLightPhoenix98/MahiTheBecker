@@ -4,6 +4,7 @@ on: workflow_dispatch
 jobs:
   shot:
     runs-on: windows-11-arm
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - shell: powershell
@@ -113,26 +114,29 @@ jobs:
           $real = Get-Date
           $sw = [Diagnostics.Stopwatch]::StartNew()
           Set-Date (Get-Date -Year 2026 -Month 11 -Day 3 -Hour 1 -Minute 23 -Second 0) | Out-Null
-          Start-Sleep 5
+          try {
+            Start-Sleep 5
 
-          # screenshot
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-          $g = [System.Drawing.Graphics]::FromImage($img)
-          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            # screenshot
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($img)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
 
-          # cover the Test Mode watermark with the same part of the wallpaper
-          $wp = [System.Drawing.Image]::FromFile("$PWD\wallpaper.png")
-          $s = [Math]::Max($b.Width / $wp.Width, $b.Height / $wp.Height)
-          $ox = ($wp.Width * $s - $b.Width) / 2
-          $oy = ($wp.Height * $s - $b.Height) / 2
-          $dst = New-Object System.Drawing.Rectangle 1700, 970, 220, 62
-          $g.DrawImage($wp, $dst, [single]((1700 + $ox) / $s), [single]((970 + $oy) / $s), [single](220 / $s), [single](62 / $s), [System.Drawing.GraphicsUnit]::Pixel)
-          $img.Save("$PWD\shot.png")
+            # cover the Test Mode watermark with the same part of the wallpaper
+            $wp = [System.Drawing.Image]::FromFile("$PWD\wallpaper.png")
+            $s = [Math]::Max($b.Width / $wp.Width, $b.Height / $wp.Height)
+            $ox = ($wp.Width * $s - $b.Width) / 2
+            $oy = ($wp.Height * $s - $b.Height) / 2
+            $dst = New-Object System.Drawing.Rectangle 1700, 970, 220, 62
+            $g.DrawImage($wp, $dst, [single]((1700 + $ox) / $s), [single]((970 + $oy) / $s), [single](220 / $s), [single](62 / $s), [System.Drawing.GraphicsUnit]::Pixel)
+            $img.Save("$PWD\shot.png")
 
-          # restore the real time, or the upload can fail
-          Set-Date $real.Add($sw.Elapsed) | Out-Null
+          } finally {
+            # restore the real time even if something above fails
+            Set-Date $real.Add($sw.Elapsed) | Out-Null
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: screenshot

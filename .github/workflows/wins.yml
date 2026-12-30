@@ -1,0 +1,139 @@
+name: win11-shot
+on: workflow_dispatch
+
+jobs:
+  shot:
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v7
+      - shell: powershell
+        run: |
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class W {
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+            public static extern int ChangeDisplaySettingsW(byte[] mode, int flags);
+            [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+            public static extern bool SystemParametersInfoW(int a, int b, string c, int d);
+            [DllImport("user32.dll")]
+            public static extern bool SetProcessDPIAware();
+          }
+          "@
+          [W]::SetProcessDPIAware()
+
+          # resolution
+          $w = 1920; $h = 1080
+          $dm = New-Object byte[] 220
+          [BitConverter]::GetBytes([int16]220).CopyTo($dm, 68)
+          [BitConverter]::GetBytes([int]0x180000).CopyTo($dm, 72)
+          [BitConverter]::GetBytes([int]$w).CopyTo($dm, 172)
+          [BitConverter]::GetBytes([int]$h).CopyTo($dm, 176)
+          "resolution result: $([W]::ChangeDisplaySettingsW($dm, 0))"
+
+          # privacy setup screen
+          $key = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE"
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key DisablePrivacyExperience 1 -Type DWord
+          Get-Process WWAHost, UserOOBEBroker, msoobe, CloudExperienceHostBroker -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 3
+
+          # display name and login name (profile folder stays C:\Users\runneradmin)
+          Set-LocalUser -Name $env:USERNAME -FullName "RbnsnSaJiD"
+          Rename-LocalUser -Name $env:USERNAME -NewName "RbnsnSaJiD"
+
+          # search highlights (image in the search box) off
+          $k = "HKCU:\Software\Microsoft\Windows\CurrentVersion\SearchSettings"
+          New-Item $k -Force -ErrorAction SilentlyContinue | Out-Null
+          Set-ItemProperty $k IsDynamicSearchBoxEnabled 0 -Type DWord
+          $k = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search"
+          New-Item $k -Force -ErrorAction SilentlyContinue | Out-Null
+          Set-ItemProperty $k EnableDynamicContentInWSB 0 -Type DWord
+          Stop-Process -Name SearchHost -Force -ErrorAction SilentlyContinue
+
+          # profile path alias (a real rename is impossible while logged in)
+          New-Item -ItemType Junction -Path C:\Users\RbnsnSaJiD -Target $env:USERPROFILE | Out-Null
+
+          # icon hide
+          Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" HideIcons 1
+          Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
+          Start-Sleep 5
+          if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
+          Start-Sleep 15
+
+          # wallpaper
+          [W]::SystemParametersInfoW(20, 0, "$PWD\wallpaper.png", 3)
+          (New-Object -ComObject Shell.Application).MinimizeAll()
+          Start-Sleep 5
+
+          # two transparent terminals
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class T {
+            [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool r);
+            [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
+            [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
+            [DllImport("user32.dll")] public static extern bool SetLayeredWindowAttributes(IntPtr h, uint c, byte a, uint f);
+            [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);
+          }
+          "@
+          New-Item HKCU:\Console -Force -ErrorAction SilentlyContinue | Out-Null
+          Set-ItemProperty HKCU:\Console VirtualTerminalLevel 1 -Type DWord
+          Set-ItemProperty HKCU:\Console FontSize 0x000E0000 -Type DWord
+
+          function Open-Term($title, $url, $x) {
+            Start-Process conhost.exe "cmd /k title $title & curl.exe -sN $url" -WorkingDirectory C:\Users\RbnsnSaJiD
+            $p = $null
+            for ($i = 0; $i -lt 30 -and -not $p; $i++) {
+              Start-Sleep -Milliseconds 500
+              $p = Get-Process | Where-Object { $_.MainWindowTitle -like "$title*" } | Select-Object -First 1
+            }
+            if (-not $p) { Write-Warning "window not found: $title"; return }
+            $h = $p.MainWindowHandle
+            [T]::MoveWindow($h, $x, 150, 880, 700, $true) | Out-Null
+            [T]::SetWindowLong($h, -20, ([T]::GetWindowLong($h, -20) -bor 0x80000)) | Out-Null
+            [T]::SetLayeredWindowAttributes($h, 0, 210, 2) | Out-Null
+          }
+          Open-Term "parrot" "parrot.live" 40
+          Open-Term "rick" "ascii.live/rick" 1000
+
+          # close Start menu
+          [T]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero)
+          [T]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero)
+          Stop-Process -Name StartMenuExperienceHost -Force -ErrorAction SilentlyContinue
+          Start-Sleep 8
+
+          # debug: cholti process
+          (Get-Process).ProcessName | Sort-Object -Unique
+
+          # fake date only for the screenshot (GMT+6)
+          Set-TimeZone -Id "Bangladesh Standard Time"
+          Stop-Service w32time, vmictimesync -Force -ErrorAction SilentlyContinue
+          $real = Get-Date
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          Set-Date (Get-Date -Year 2026 -Month 11 -Day 3 -Hour 1 -Minute 23 -Second 0) | Out-Null
+          Start-Sleep 5
+
+          # screenshot
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($img)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+
+          # cover the Test Mode watermark with the same part of the wallpaper
+          $wp = [System.Drawing.Image]::FromFile("$PWD\wallpaper.png")
+          $s = [Math]::Max($b.Width / $wp.Width, $b.Height / $wp.Height)
+          $ox = ($wp.Width * $s - $b.Width) / 2
+          $oy = ($wp.Height * $s - $b.Height) / 2
+          $dst = New-Object System.Drawing.Rectangle 1700, 970, 220, 62
+          $g.DrawImage($wp, $dst, [single]((1700 + $ox) / $s), [single]((970 + $oy) / $s), [single](220 / $s), [single](62 / $s), [System.Drawing.GraphicsUnit]::Pixel)
+          $img.Save("$PWD\shot.png")
+
+          # restore the real time, or the upload can fail
+          Set-Date $real.Add($sw.Elapsed) | Out-Null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshot
+          path: shot.png
